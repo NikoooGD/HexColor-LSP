@@ -1,16 +1,4 @@
 
-# hexcolor_lsp - generic documentColor server for ANY filetype
-# Build: nim c -d:release -o:hexcolor_lsp hexcolor_lsp.nim
-# Protocol: JSON-RPC over stdio, only implements:
-#   initialize, initialized, textDocument/didOpen, didChange, documentColor
-# Fixes:
-#   - `method` -> `rpcMethod` (method is a Nim keyword)
-#   - parseHexInt(...).float / 255.0 (int / float type mismatch)
-#   - FileStream for stdio (File.read / readStr / readBuffer are Stream-only / flaky)
-#   - `out` -> `colors` (out shadows system.out)
-#   - Single while findBounds loop (was findAll + inner while = 3x-Nx duplicates)
-#   - textDocumentSync: 1 advertised (didChange expects full text)
-#   - try/except around loop (one bad message no longer kills server -> StreamClosed)
 
 import json, strutils, re, tables, streams, os
 
