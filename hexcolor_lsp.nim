@@ -1,6 +1,4 @@
-
-
-import json, strutils, re, tables, streams, os
+import json, strutils, tables, streams, os
 
 var docs = initTable[string, string]()
 
@@ -36,30 +34,70 @@ proc hexToColor(hex: string): JsonNode =
   let b = parseHexInt(h[4..5]).float / 255.0
   return %*{"red": r, "green": g, "blue": b, "alpha": 1.0}
 
+proc isHex(c: char): bool =
+  c in {'0'..'9', 'a'..'f', 'A'..'F'}
+
+proc isWordChar(c: char): bool =
+  c in {'0'..'9', 'a'..'z', 'A'..'Z', '_'}
+
 proc findColors(uri: string): JsonNode =
   var colors = newJArray()
   let text = docs.getOrDefault(uri, "")
   let lines = text.splitLines()
-  # matches #RGB, #RRGGBB, #RRGGBBAA, 0xRRGGBB
-  let pattern = re(r"#([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})\b|0x([0-9a-fA-F]{6})\b")
+  # Manual scan - replaces re(r"#([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})\b|0x([0-9a-fA-F]{6})\b")
+  # Matches #RGB, #RRGGBB, #RRGGBBAA, 0xRRGGBB - no pcre needed
   for lineNo, line in lines:
-    # Single while loop, start advances, one pass per line
-    var start = 0
-    while true:
-      let bounds = line.findBounds(pattern, start)
-      if bounds.first < 0: break
-      let hexStr = line[bounds.first..bounds.last]
-      let cleanHex = if hexStr.startsWith("0x"): "#" & hexStr[2..^1] else: hexStr
-      let color = hexToColor(cleanHex)
-      if color != nil:
-        colors.add(%*{
-          "range": {
-            "start": {"line": lineNo, "character": bounds.first},
-            "end": {"line": lineNo, "character": bounds.last + 1}
-          },
-          "color": color
-        })
-      start = bounds.last + 1
+    var i = 0
+    while i < line.len:
+      # --- 0xRRGGBB ---
+      if i + 7 < line.len and line[i] == '0' and line[i+1] == 'x':
+        var ok = true
+        for k in 0..<6:
+          if not isHex(line[i+2+k]):
+            ok = false
+            break
+        # word boundary after: next char must NOT be hex / word char
+        if ok and (i + 8 >= line.len or not isWordChar(line[i+8])):
+          let hexStr = line[i..i+7] # 0x + 6
+          let cleanHex = "#" & hexStr[2..^1]
+          let color = hexToColor(cleanHex)
+          if color != nil:
+            colors.add(%*{
+              "range": {
+                "start": {"line": lineNo, "character": i},
+                "end": {"line": lineNo, "character": i + 8}
+              },
+              "color": color
+            })
+          i += 8
+          continue
+        i += 1
+        continue
+      # --- #RGB / #RRGGBB / #RRGGBBAA ---
+      if line[i] == '#' and i + 1 < line.len and isHex(line[i+1]):
+        var j = i + 1
+        var hexChars = ""
+        while j < line.len and hexChars.len < 8 and isHex(line[j]):
+          hexChars.add(line[j])
+          inc j
+        if hexChars.len in [3, 6, 8]:
+          # word boundary: next char must NOT be word char (this is what \b did)
+          if j >= line.len or not isWordChar(line[j]):
+            let hexStr = line[i..j-1]
+            let color = hexToColor(hexStr)
+            if color != nil:
+              colors.add(%*{
+                "range": {
+                  "start": {"line": lineNo, "character": i},
+                  "end": {"line": lineNo, "character": j}
+                },
+                "color": color
+              })
+            i = j
+            continue
+        i += 1
+        continue
+      i += 1
   return colors
 
 # --- main JSON-RPC loop ---
@@ -96,7 +134,7 @@ while true:
       send(id, %*{
         "capabilities": {
           "textDocumentSync": 1,
-          "colorProvider": true
+          "documentColorProvider": true
         },
         "serverInfo": {"name": "hexcolor-lsp", "version": "0.1.0"}
       })
